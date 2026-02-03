@@ -11,7 +11,6 @@ import {
   type ConfirmationResult,
   EmailAuthProvider,
   linkWithCredential,
-  sendEmailVerification,
 } from "firebase/auth";
 import { doc, setDoc } from "firebase/firestore";
 import { z } from "zod";
@@ -306,12 +305,25 @@ export default function SignupPage() {
       );
       const firebaseUser = userCredential.user;
 
-      // Send email verification
-      // await sendEmailVerification(firebaseUser);
-      await sendEmailVerification(firebaseUser, {
-        url: "https://www.aityaari.com/login?verified=true",
-        handleCodeInApp: false,
+      // Send verification email via Hostinger SMTP (DKIM-signed) so it lands in inbox, not spam
+      const continueUrl =
+        typeof window !== "undefined"
+          ? `${window.location.origin}/login?verified=true`
+          : "https://www.aityaari.com/login?verified=true";
+      const res = await fetch("/api/send-verification-email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: firebaseUser.email,
+          continueUrl,
+        }),
       });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        throw new Error(
+          data?.message || "Failed to send verification email."
+        );
+      }
       setEmailVerificationSent(true);
 
       // Save user data to Firestore
@@ -524,22 +536,33 @@ export default function SignupPage() {
   };
 
   const handleResendEmailVerification = async () => {
-    if (user && !user.emailVerified) {
+    if (user && !user.emailVerified && user.email) {
       try {
-        // await sendEmailVerification(user);
-        await sendEmailVerification(user, {
-          url: "https://www.aityaari.com/login?verified=true",
-          handleCodeInApp: false,
+        const continueUrl =
+          typeof window !== "undefined"
+            ? `${window.location.origin}/login?verified=true`
+            : "https://www.aityaari.com/login?verified=true";
+        const res = await fetch("/api/send-verification-email", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: user.email, continueUrl }),
         });
-        
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.success) {
+          throw new Error(
+            data?.message || "Failed to send verification email."
+          );
+        }
         toast({
           title: "Verification Email Sent",
           description: "Please check your email for the verification link.",
         });
-      } catch (error: any) {
+      } catch (error: unknown) {
+        const message =
+          error instanceof Error ? error.message : "Failed to send email.";
         toast({
           title: "Failed to Send Email",
-          description: error.message,
+          description: message,
           variant: "destructive",
         });
       }
